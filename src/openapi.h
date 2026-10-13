@@ -89,11 +89,13 @@ static const char OPENAPI_JSON[] PROGMEM = R"JSON({
     },
     "/api/events": {
       "get": {
-        "summary": "Event annotations, sorted by time",
+        "summary": "Event annotations plus automatic sunrise/sunset, sorted by time",
+        "description": "User events (kind user) come from flash. When a location is configured, sunrise and sunset events (kind sunrise/sunset, id null) are computed on the fly for that location (NOAA algorithm, -0.833 deg zenith); they are never stored and cannot be edited or deleted. Without since/until they cover the span of the log up to now; any requested range is limited to its last 400 days for sun events. Polar day/night simply yields no sun events.",
         "operationId": "listEvents",
         "parameters": [
           {"$ref": "#/components/parameters/since"},
-          {"$ref": "#/components/parameters/until"}
+          {"$ref": "#/components/parameters/until"},
+          {"name": "auto", "in": "query", "required": false, "description": "0 = user events only (omit sunrise/sunset)", "schema": {"type": "integer", "enum": [0, 1]}}
         ],
         "responses": {
           "200": {
@@ -141,6 +143,7 @@ static const char OPENAPI_JSON[] PROGMEM = R"JSON({
       }
     },
     "/api/events/{id}": {
+      "description": "User events only. Sunrise/sunset events have id null, so they can't be addressed here (a non-numeric id is a 400).",
       "parameters": [
         {"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}
       ],
@@ -260,9 +263,10 @@ static const char OPENAPI_JSON[] PROGMEM = R"JSON({
       "Event": {
         "type": "object",
         "properties": {
-          "id": {"type": "integer", "description": "Monotonic, never reused"},
+          "id": {"type": "integer", "nullable": true, "description": "User events: monotonic, never reused. null for sunrise/sunset"},
           "ts": {"type": "integer", "description": "Unix time, UTC"},
-          "text": {"type": "string", "description": "UTF-8, 1-100 bytes"}
+          "kind": {"type": "string", "enum": ["user", "sunrise", "sunset"], "description": "user = stored annotation; sunrise/sunset = computed for the configured location"},
+          "text": {"type": "string", "description": "UTF-8, 1-100 bytes (\"Sunrise\"/\"Sunset\" for sun events)"}
         }
       },
       "EventText": {

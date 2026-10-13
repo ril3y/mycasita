@@ -364,6 +364,17 @@ void test_range_filter_across_files() {
   TEST_ASSERT_EQUAL(10, readAll(fs, 5000, 0).size());
 }
 
+void test_first_ts() {
+  MockFS fs;
+  TEST_ASSERT_EQUAL_UINT32(0, logFirstTs(fs));
+  LogRec r = {5000, 1, 2, 3, 4};
+  logAppend(fs, r);
+  TEST_ASSERT_EQUAL_UINT32(5000, logFirstTs(fs));
+  auto v1 = syntheticV1(3, 1000);  // unmigrated v1 data is older
+  seedV1(fs, v1, 0);
+  TEST_ASSERT_EQUAL_UINT32(1000, logFirstTs(fs));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_migrate_basic);
@@ -381,5 +392,6 @@ int main() {
   RUN_TEST(test_append_power_loss_then_repair);
   RUN_TEST(test_repair_cases);
   RUN_TEST(test_range_filter_across_files);
+  RUN_TEST(test_first_ts);
   return UNITY_END();
 }

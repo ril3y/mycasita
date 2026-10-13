@@ -17,7 +17,8 @@ Seed it with a real /api/log dump (v1 rows [ts,temp,hum] or v2 rows):
 Timestamps are shifted so the newest sample is a minute old (--no-shift to
 keep them). Synthetic outdoor values are added to every row (a Florida-ish
 daily cycle) unless --no-outdoor-history; the live location defaults to
-Tampa unless --no-location. State is in memory and lost on exit.
+Tampa unless --no-location; with a location, GET /api/events also returns
+generated sunrise/sunset events. State is in memory and lost on exit.
 """
 import argparse
 import json
@@ -79,6 +80,48 @@ def synthetic_outdoor(ts):
     s = math.sin(2 * math.pi * (hour - 9) / 24)
     wobble = math.sin(ts / 9000.0) * 0.8
     return lround((27 + 5 * s + wobble) * 10), lround(max(35, min(98, 75 - 18 * s)) * 10)
+
+
+# ---- same algorithm as src/sun.h (NOAA, -0.833 deg zenith correction)
+
+def sun_event(day, lat, lon, rise):
+    minutes = 720.0 - 4.0 * lon
+    for _ in range(3):
+        t = ((day * 86400.0 + minutes * 60.0) / 86400.0 + 2440587.5 - 2451545.0) / 36525.0
+        L0 = math.fmod(280.46646 + t * (36000.76983 + 0.0003032 * t), 360.0)
+        M = math.radians(357.52911 + t * (35999.05029 - 0.0001537 * t))
+        e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+        C = (math.sin(M) * (1.914602 - t * (0.004817 + 0.000014 * t)) +
+             math.sin(2 * M) * (0.019993 - 0.000101 * t) + math.sin(3 * M) * 0.000289)
+        om = math.radians(125.04 - 1934.136 * t)
+        lam = math.radians(L0 + C - 0.00569 - 0.00478 * math.sin(om))
+        eps0 = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60
+        eps = math.radians(eps0 + 0.00256 * math.cos(om))
+        decl = math.asin(math.sin(eps) * math.sin(lam))
+        y = math.tan(eps / 2) ** 2
+        l0 = math.radians(L0)
+        E = (y * math.sin(2 * l0) - 2 * e * math.sin(M) + 4 * e * y * math.sin(M) * math.cos(2 * l0)
+             - 0.5 * y * y * math.sin(4 * l0) - 1.25 * e * e * math.sin(2 * M))
+        eqt = 4 * math.degrees(E)
+        phi = math.radians(lat)
+        cos_ha = (math.cos(math.radians(90.833)) / (math.cos(phi) * math.cos(decl))
+                  - math.tan(phi) * math.tan(decl))
+        if not -1 <= cos_ha <= 1:
+            return None
+        ha = math.degrees(math.acos(cos_ha))
+        minutes = 720 - 4 * (lon + (ha if rise else -ha)) - eqt
+    return day * 86400 + int(round(minutes * 60))
+
+
+def sun_events(lat, lon, since, until):
+    out = []
+    for day in range(since // 86400 - 1, until // 86400 + 2):
+        for rise in (True, False):
+            ts = sun_event(day, lat, lon, rise)
+            if ts is not None and since <= ts <= until:
+                out.append({"id": None, "ts": ts, "kind": "sunrise" if rise else "sunset",
+                            "text": "Sunrise" if rise else "Sunset"})
+    return sorted(out, key=lambda e: e["ts"])
 
 
 def parse_ts(s):
@@ -253,8 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                     if r is None:
                         return
                     since, until = r
-                    return self.send(200, [e for e in d.events
-                                           if e["ts"] >= since and (until == 0 or e["ts"] <= until)])
+                    return self.send(200, self.events_with_sun(q, since, until))
                 if self.command == "POST":
                     return self.event_post()
             if m and self.command in ("GET", "PUT", "DELETE"):
@@ -340,6 +382,21 @@ class Handler(BaseHTTPRequestHandler):
         ok = isinstance(v, int) and not isinstance(v, bool) and TIME_VALID_AFTER <= v <= 0xFFFFFFFF
         return True, v, ok
 
+    def events_with_sun(self, q, since, until):
+        """User events + generated sunrise/sunset, like handleEventsGet()."""
+        d = self.dev
+        evs = [dict(e, kind="user") for e in d.events
+               if e["ts"] >= since and (until == 0 or e["ts"] <= until)]
+        if d.cfg["lat"] is None or d.cfg["lon"] is None or q.get("auto", [""])[0] == "0":
+            return evs
+        a0 = since or (d.rows[0][0] if d.rows else 0)
+        a1 = until or int(time.time())
+        a0 = max(a0, a1 - 400 * 86400)
+        if not a0 or a0 > a1:
+            return evs
+        sun = sun_events(d.cfg["lat"], d.cfg["lon"], a0, a1)
+        return sorted(sun + evs, key=lambda e: (e["ts"], e["kind"] == "user"))
+
     def event_post(self):
         d = self.dev
         b = self.body_json()
@@ -376,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(400, "bad event id")
         ev = next((e for e in d.events if e["id"] == eid), None)
         if self.command == "GET":
-            return self.send(200, ev) if ev else self.err(404, "no such event")
+            return self.send(200, dict(ev, kind="user")) if ev else self.err(404, "no such event")
         if self.command == "DELETE":
             if not ev:
                 return self.err(404, "no such event")

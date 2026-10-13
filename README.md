@@ -143,6 +143,11 @@ so history, events and settings survive. To be safe, export the CSV (or
     moment; the time is editable.
   - Events show as dashed amber lines across all charts; hover for the text,
     click to edit or delete. The **Events** card lists them newest first.
+- **Night shading**: with a location set, the time between sunset and
+  sunrise is shaded on every chart (hover a band edge for the exact time), so
+  day/night swings are easy to tell apart from the effect of your changes.
+  Sunrise and sunset are computed on the board from the location, so they
+  appear for old data too, including history from before 2.0.
 - **CSV export** of the full flash log (see below for the columns).
 - **Settings** (gear icon):
   - Device name: drives `<name>.local`, the OTA hostname, the setup AP name and
@@ -182,13 +187,14 @@ HTTPS pages, and the dashboard is plain HTTP on `.local`.
 One row per logged sample, all °C:
 
 `timestamp, temperature_c, humidity_pct, dew_point_c, outdoor_temperature_c,
-outdoor_humidity_pct, outdoor_dew_point_c, event`
+outdoor_humidity_pct, outdoor_dew_point_c, event, event_kind`
 
 Empty cells mean missing data (e.g. outdoor before a location was set). Each
-event is put in the `event` column of the first sample **at or after** its
-time (several in the same 5 minutes are joined with ` | `), so every row stays
-a plain measurement row and spreadsheets can chart the columns directly while
-the annotations sit next to the readings they explain. The exact event times
+event, including the automatic sunrises and sunsets, is put in the `event`
+column of the first sample **at or after** its time, with `event_kind` saying
+`user`, `sunrise` or `sunset` (several in the same 5 minutes are joined with
+` | `). Every row stays a plain measurement row, so spreadsheets can chart the
+columns directly while the annotations sit next to the readings they explain. The exact event times
 are in `GET /api/events`.
 
 ---
@@ -206,11 +212,11 @@ The board serves its own OpenAPI 3 spec at
 | GET | `/api/log` | Persistent log rows `[ts, temp, hum, dew, out_temp, out_hum, out_dew]`, oldest first. Optional `?since=&until=` (unix ts, inclusive) |
 | GET | `/api/config` | Device, location and MQTT config (password omitted, `hasPass` instead) |
 | POST | `/api/config` | Update config. Only fields in the body change; empty/omitted `pass` keeps the stored one; `lat`/`lon` `null` turns outdoor off; renaming returns `reboot: true` |
-| GET | `/api/events` | Events `[{id, ts, text}, ...]` sorted by time. Optional `?since=&until=` |
+| GET | `/api/events` | Events `[{id, ts, kind, text}, ...]` sorted by time: your events (`kind: "user"`) plus computed sunrise/sunset (`kind: "sunrise"`/`"sunset"`, `id: null`) when a location is set. Optional `?since=&until=`, `?auto=0` for user events only |
 | POST | `/api/events` | Add `{text, ts?}` (ts defaults to now) → `201 {ok, id, ts}` |
 | GET | `/api/events/{id}` | One event |
-| PUT | `/api/events/{id}` | Change `{text?, ts?}` |
-| DELETE | `/api/events/{id}` | Delete (ids are never reused) |
+| PUT | `/api/events/{id}` | Change `{text?, ts?}` (user events only) |
+| DELETE | `/api/events/{id}` | Delete (user events only; ids are never reused) |
 
 Log rows used to be `[ts, temp, hum]`; indexes 0-2 keep their meaning, so
 old clients keep working. Missing values are `null` (outdoor is `null` for
@@ -219,6 +225,13 @@ everything logged before 2.0.0 or without a location). Event text is UTF-8,
 `{"error": "..."}` with 400 (bad input), 404 (no such event), 409 (500 events
 reached), 503 (no `ts` given and the clock isn't synced yet) or 507 (flash
 full).
+
+Sunrise/sunset events use the NOAA solar position algorithm with the usual
+-0.833° correction for refraction and the sun's disc, computed on request
+and never stored (good to well under a minute; tested against an independent
+implementation). Without `since`/`until` they cover the span of the log up to
+now; any range gets at most its last 400 days of them. Near the poles, days
+without a sunrise or sunset simply have none.
 
 Examples:
 
@@ -236,7 +249,8 @@ curl -X POST http://mycasita.local/api/events \
 curl -X POST http://mycasita.local/api/events \
   -H 'Content-Type: application/json' \
   -d '{"text":"closed the vents","ts":1791900000}'
-curl http://mycasita.local/api/events
+curl http://mycasita.local/api/events          # includes sunrise/sunset
+curl "http://mycasita.local/api/events?auto=0"  # only yours
 curl -X PUT http://mycasita.local/api/events/1 \
   -H 'Content-Type: application/json' -d '{"text":"dehumidifier on, 45%"}'
 curl -X DELETE http://mycasita.local/api/events/1
@@ -331,7 +345,7 @@ so a power cut leaves either the old or the new list, never a mix.
 
 ### Unit tests
 
-The dew point math, log format, v1→v2 migration and event store live in
+The dew point and sunrise/sunset math, log format, v1→v2 migration and event store live in
 headers with no Arduino dependencies and are tested on your computer:
 
 ```sh
@@ -367,6 +381,7 @@ platformio.ini         build envs: d1_mini (USB), d1_mini_ota (WiFi), DHT22 and
 secrets.ini.example    template for the gitignored secrets.ini
 src/main.cpp           sensor, outdoor fetch, HTTP API, MQTT, WiFi/OTA setup
 src/psychro.h          dew point (Magnus formula)
+src/sun.h              sunrise/sunset (NOAA algorithm)
 src/logfmt.h           log record formats and JSON row formatting
 src/logstore.h         log files: append/rotate, range reads, repair, v1 migration
 src/events.h           event validation, JSON escaping and storage

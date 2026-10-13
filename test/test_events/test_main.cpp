@@ -81,7 +81,7 @@ void test_event_json() {
   memcpy(e.text, t, e.len);
   char out[EVENT_JSON_MAX];
   fmtEventJson(out, sizeof(out), e);
-  TEST_ASSERT_EQUAL_STRING("{\"id\":7,\"ts\":1791238093,\"text\":\"set to \\\"50%\\\"\"}", out);
+  TEST_ASSERT_EQUAL_STRING("{\"id\":7,\"ts\":1791238093,\"kind\":\"user\",\"text\":\"set to \\\"50%\\\"\"}", out);
   e.len = 0xFF;  // corrupt length must not read past text[]
   TEST_ASSERT_TRUE(fmtEventJson(out, sizeof(out), e) < EVENT_JSON_MAX);
 }

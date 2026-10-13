@@ -186,6 +186,28 @@ bool logCopyRecords(FS& fs, const char* path, bool isV1, File& out, uint32_t& su
   return ok;
 }
 
+// Oldest timestamp in the whole log, v1 files included (0 if empty).
+template <class FS>
+uint32_t logFirstTs(FS& fs) {
+  const char* paths[4] = {LOG_V1_OLD_PATH, LOG_V1_PATH, LOG_OLD_PATH, LOG_PATH};
+  for (int p = 0; p < 4; p++) {
+    bool isV1 = p < 2;
+    size_t hdr = isV1 ? 0 : sizeof(LogHdr);
+    if (!isV1) {
+      LogHdr h;
+      if (!logReadHdr(fs, paths[p], h)) continue;
+    }
+    auto f = fs.open(paths[p], "r");
+    if (!f) continue;
+    uint32_t ts = 0;
+    bool ok = f.size() >= hdr + (isV1 ? sizeof(LogRecV1) : sizeof(LogRec)) && f.seek(hdr) &&
+              f.read((uint8_t*)&ts, 4) == 4;
+    f.close();
+    if (ok) return ts;
+  }
+  return 0;
+}
+
 // Newest timestamp in the v2 files (0 if none).
 template <class FS>
 uint32_t logLastTs(FS& fs) {

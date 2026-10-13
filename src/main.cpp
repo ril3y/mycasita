@@ -15,6 +15,7 @@
 #include "psychro.h"
 #include "logstore.h"
 #include "events.h"
+#include "sun.h"
 #include "web_ui.h"
 #include "openapi.h"
 
@@ -60,6 +61,7 @@ static const uint32_t OUTDOOR_RETRY_MS    = 60000;    // first retry, doubles to
 static const uint16_t OUTDOOR_TIMEOUT_MS  = 4000;     // per DNS/connect/read step
 
 static const size_t CHUNK_LEN = 2048;  // streamed JSON responses
+static const uint32_t SUN_MAX_SPAN_S = 400UL * 86400;  // cap on generated sun events per request
 
 ESP8266WebServer server(80);
 WiFiClient espClient;
@@ -646,19 +648,48 @@ bool evIdArg(uint32_t& id) {
   return false;
 }
 
+// User events from flash merged in time order with sunrise/sunset events
+// generated for the configured location (kind "sunrise"/"sunset", id null;
+// never stored). ?auto=0 leaves the sun events out. Without since/until they
+// cover the span of the log up to now; any range is capped to its last
+// 400 days so a careless query can't stream decades of them.
 void handleEventsGet() {
   uint32_t since, until;
   if (!rangeArgs(since, until)) return;
+  bool sunOn = outdoorConfigured() && server.arg("auto") != "0";
+  uint32_t a0 = since, a1 = until;
+  if (sunOn) {
+    if (!a0) a0 = logFirstTs(LittleFS);
+    if (!a1) {
+      time_t now = time(nullptr);
+      a1 = now >= TIME_VALID_AFTER ? (uint32_t)now : logLastTs(LittleFS);
+    }
+    if (a1 > SUN_MAX_SPAN_S && a0 < a1 - SUN_MAX_SPAN_S) a0 = a1 - SUN_MAX_SPAN_S;
+    sunOn = a0 && a0 <= a1;
+  }
+  SunEvents sun(cfg.lat, cfg.lon, a0, a1);
+  SunEvt se;
+  bool haveSun = sunOn && sun.next(se);
+
   ChunkedJson out;
   out.add('[');
   bool first = true;
-  char* row = new char[EVENT_JSON_MAX];  // ~650 B: too big for the 4 kB stack
+  char* row = new char[EVENT_JSON_MAX];  // ~670 B: too big for the 4 kB stack
+  auto emitSun = [&]() {
+    if (!first) out.add(',');
+    first = false;
+    fmtSunEventJson(row, EVENT_JSON_MAX, se);
+    out.add(row);
+    haveSun = sun.next(se);
+  };
   evForEach(LittleFS, since, until, [&](const EventRec& e) {
+    while (haveSun && se.ts <= e.ts) emitSun();
     if (!first) out.add(',');
     first = false;
     fmtEventJson(row, EVENT_JSON_MAX, e);
     out.add(row);
   });
+  while (haveSun) emitSun();
   delete[] row;
   out.add(']');
   out.end();

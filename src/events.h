@@ -133,13 +133,13 @@ inline size_t jsonEscape(char* out, size_t cap, const char* s, size_t n) {
   return o;
 }
 
-static const size_t EVENT_JSON_MAX = 48 + 6 * EVENT_TEXT_MAX;
+static const size_t EVENT_JSON_MAX = 64 + 6 * EVENT_TEXT_MAX;
 
-// {"id":1,"ts":1791238093,"text":"..."}
+// {"id":1,"ts":1791238093,"kind":"user","text":"..."}
 inline size_t fmtEventJson(char* out, size_t cap, const EventRec& e) {
   if (cap < EVENT_JSON_MAX) return 0;
   size_t n = 0;
-  n += (size_t)snprintf(out, cap, "{\"id\":%lu,\"ts\":%lu,\"text\":\"",
+  n += (size_t)snprintf(out, cap, "{\"id\":%lu,\"ts\":%lu,\"kind\":\"user\",\"text\":\"",
                         (unsigned long)e.id, (unsigned long)e.ts);
   n += jsonEscape(out + n, cap - n, e.text, e.len > EVENT_TEXT_MAX ? EVENT_TEXT_MAX : e.len);
   out[n++] = '"';

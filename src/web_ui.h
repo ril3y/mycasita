@@ -17,6 +17,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   --ink:#ffffff; --ink-2:#c3c2b7; --muted:#898781;
   --grid:#2c2c2a; --axis:#383835; --ring:rgba(255,255,255,0.10);
   --temp:#d95926; --hum:#3987e5; --dew:#22a68e; --out:#a3a29b; --ev:#fab219;
+  --night:rgba(140,150,255,0.07);
   --tipbg:#0d0d0dee;
   --good:#0ca30c; --warn:#fab219; --crit:#d03b3b;
 }
@@ -26,6 +27,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   --ink:#0b0b0b; --ink-2:#52514e; --muted:#898781;
   --grid:#e1e0d9; --axis:#c3c2b7; --ring:rgba(11,11,11,0.10);
   --temp:#eb6834; --hum:#2a78d6; --dew:#13907a; --out:#76756f; --ev:#c98a00;
+  --night:rgba(40,50,120,0.07);
   --tipbg:#fcfcfbee;
 }
 *{box-sizing:border-box;margin:0}
@@ -278,7 +280,7 @@ footer a{color:var(--ink-2)}
 'use strict';
 var HIST={temp:[],hum:[],dew:[],interval:60};
 var LOG=null, LOGFROM=Infinity, LOGAT=0, LOGREQ=0, RANGE=3, UNIT='c', LAST=null, CFG=null;
-var EVENTS=[];
+var EVENTS=[], SUN=[];  // user events; generated sunrise/sunset (night shading only)
 var $=function(id){return document.getElementById(id)};
 function C(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
 function ct(v){return UNIT==='f'?v*9/5+32:v}
@@ -369,10 +371,23 @@ function fmtTick(ts){
   return short()?pad2(d.getHours())+':'+pad2(d.getMinutes()):(d.getMonth()+1)+'/'+d.getDate();
 }
 
+// Night intervals [from,to] clipped to [x0,x1] from the sorted sun events.
+function nightBands(x0,x1){
+  var out=[],start=null;
+  for(var i=0;i<SUN.length;i++){
+    var e=SUN[i];
+    if(e.kind==='sunset')start=e.ts;
+    else if(e.kind==='sunrise'){if(start!==null||!out.length)out.push([start===null?-Infinity:start,e.ts]);start=null}
+  }
+  if(start!==null)out.push([start,Infinity]);
+  return out.filter(function(b){return b[1]>x0&&b[0]<x1})
+    .map(function(b){return [Math.max(b[0],x0),Math.min(b[1],x1)]});
+}
+
 var CHARTS=[], lastPress=0;
 function Chart(cvId,tipId,emId,kind){
   var cv=$(cvId),tip=$(tipId),empty=$(emId),ctx=cv.getContext('2d');
-  var hover=-1,hoverEv=-1,S=null,G=null;
+  var hover=-1,hoverEv=-1,hoverSun=-1,S=null,G=null;
   var padL=38,padR=48,padT=16,padB=20;
   function unit(){return kind==='h'?'%':tunit()}
   function dec(){return kind==='h'?hdec():1}
@@ -408,6 +423,9 @@ function Chart(cvId,tipId,emId,kind){
     var X=function(x){return padL+iw*(x-x0)/(x1-x0)};
     var Y=function(v){return padT+ih*(1-(v-lo)/(hi-lo))};
     G={x0:x0,x1:x1,iw:iw,X:X};
+    ctx.fillStyle=C('--night');
+    var nb=nightBands(x0,x1);
+    for(var i=0;i<nb.length;i++)ctx.fillRect(X(nb[i][0]),padT,X(nb[i][1])-X(nb[i][0]),ih);
     ctx.font='11px system-ui';
     for(var v=lo;v<=hi+1e-9;v+=step){
       var y=Y(v);
@@ -462,6 +480,13 @@ function Chart(cvId,tipId,emId,kind){
       tip.style.display='block';
       tip.style.left=Math.min(Math.max(X(e.ts),90),W-90)+'px';
       tip.style.top=(padT+30)+'px';
+    }else if(hoverSun>=0&&hoverSun<SUN.length){
+      var se=SUN[hoverSun],hm=new Date(se.ts*1000);
+      tip.innerHTML=(se.kind==='sunrise'?'☀ Sunrise ':'☾ Sunset ')+pad2(hm.getHours())+':'+pad2(hm.getMinutes())+
+        (short()?'':' <small>'+(hm.getMonth()+1)+'/'+hm.getDate()+'</small>');
+      tip.style.display='block';
+      tip.style.left=Math.min(Math.max(X(se.ts),70),W-70)+'px';
+      tip.style.top=(padT+30)+'px';
     }else if(hover>=0&&hover<p.length){
       var hp=p[hover];
       ctx.strokeStyle=C('--axis');ctx.lineWidth=1;
@@ -494,6 +519,14 @@ function Chart(cvId,tipId,emId,kind){
     }
     return -1;
   }
+  function sunAt(px){
+    if(!G)return -1;
+    for(var i=0;i<SUN.length;i++){
+      var e=SUN[i];
+      if(e.ts>=G.x0&&e.ts<=G.x1&&Math.abs(G.X(e.ts)-px)<=3)return i;
+    }
+    return -1;
+  }
   function tsAt(px){
     if(!G)return Date.now()/1000;
     var t=G.x0+(px-padL)/G.iw*(G.x1-G.x0);
@@ -503,7 +536,8 @@ function Chart(cvId,tipId,emId,kind){
     if(!S||!G)return;
     var px=pxOf(e);
     hoverEv=evAt(px);hover=-1;
-    if(hoverEv<0){
+    hoverSun=hoverEv<0?sunAt(px):-1;
+    if(hoverEv<0&&hoverSun<0){
       var p=primary().pts,xt=tsAt(px),bd=1e18;
       for(var i=0;i<p.length;i++){var d=Math.abs(p[i].x-xt);if(d<bd){bd=d;hover=i}}
     }
@@ -520,7 +554,7 @@ function Chart(cvId,tipId,emId,kind){
   var lp=null;
   function lpCancel(){if(lp){clearTimeout(lp.timer)}}
   cv.addEventListener('mousemove',locate);
-  cv.addEventListener('mouseleave',function(){hover=-1;hoverEv=-1;paint()});
+  cv.addEventListener('mouseleave',function(){hover=-1;hoverEv=-1;hoverSun=-1;paint()});
   cv.addEventListener('click',function(e){var i=evAt(pxOf(e));if(i>=0)openEvent(EVENTS[i])});
   cv.addEventListener('contextmenu',function(e){e.preventDefault();pressAt(pxOf(e))});
   cv.addEventListener('touchstart',function(e){
@@ -633,7 +667,12 @@ $('ranges').addEventListener('click',function(e){
 
 // ---- events ----
 function loadEvents(){
-  getJSON('/api/events').then(function(d){EVENTS=d;renderEvents();drawAll()}).catch(function(){});
+  // one request: user events plus the device's sunrise/sunset for the logged span
+  getJSON('/api/events').then(function(d){
+    EVENTS=d.filter(function(e){return !e.kind||e.kind==='user'});
+    SUN=d.filter(function(e){return e.kind==='sunrise'||e.kind==='sunset'});
+    renderEvents();drawAll();
+  }).catch(function(){});
 }
 function renderEvents(){
   var list=$('evList');list.textContent='';
@@ -789,21 +828,21 @@ function searchLoc(){
 $('locGo').addEventListener('click',searchLoc);
 $('locQ').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();searchLoc()}});
 
-// CSV: one row per logged sample (°C); each event is attached to the first
-// sample at or after its time, in the "event" column.
+// CSV: one row per logged sample (°C); each event (user, sunrise, sunset) is
+// attached to the first sample at or after its time, in "event"/"event_kind".
 function csvCell(v){return v==null?'':String(v)}
 function csvText(s){return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
 $('csv').addEventListener('click',function(e){
   e.preventDefault();
   Promise.all([getJSON('/api/log'),getJSON('/api/events')]).then(function(r){
     var d=r[0],ev=r[1],j=0,lines=['timestamp,temperature_c,humidity_pct,dew_point_c,'+
-      'outdoor_temperature_c,outdoor_humidity_pct,outdoor_dew_point_c,event'];
+      'outdoor_temperature_c,outdoor_humidity_pct,outdoor_dew_point_c,event,event_kind'];
     for(var i=0;i<d.length;i++){
-      var notes=[];
-      while(j<ev.length&&(ev[j].ts<=d[i][0]||i===d.length-1)){notes.push(ev[j].text);j++}
+      var notes=[],kinds=[];
+      while(j<ev.length&&(ev[j].ts<=d[i][0]||i===d.length-1)){notes.push(ev[j].text);kinds.push(ev[j].kind||'user');j++}
       var row=[new Date(d[i][0]*1000).toISOString()];
       for(var k=1;k<7;k++)row.push(csvCell(d[i][k]));
-      row.push(csvText(notes.join(' | ')));
+      row.push(csvText(notes.join(' | ')),kinds.join(' | '));
       lines.push(row.join(','));
     }
     var a=document.createElement('a');
