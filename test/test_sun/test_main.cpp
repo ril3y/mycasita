@@ -4,6 +4,7 @@
 #include <unity.h>
 #include <stdlib.h>
 #include <string.h>
+#include <map>
 #include <vector>
 #include "sun.h"
 
@@ -88,6 +89,40 @@ void test_sequence_alternates_and_is_ordered() {
   }
 }
 
+// Near the date line and wherever sunset falls after 00:00 UTC: across a
+// multi-day range every LOCAL solar day has exactly one sunrise and one
+// sunset (no duplicates or gaps from the UTC-day bookkeeping).
+void test_date_line_and_utc_day_edges() {
+  const double places[][2] = {
+      {-18.14, 178.44},  // Suva, Fiji: just west of the date line
+      {-14.27, -170.70}, // Pago Pago: just east of it
+      {51.88, 179.9},    // Aleutians, east side of the line
+      {51.88, -179.9},
+      {21.31, -157.86},  // Honolulu: sunset ~05:00 UTC the next UTC day
+      {28.54, -81.38},   // Orlando: sunset ~23:00-00:30 UTC
+  };
+  for (auto& p : places) {
+    uint32_t a = 1788000000UL, b = a + 30 * 86400;
+    auto v = gen(p[0], p[1], a, b);
+    std::map<long, int> rises, sets;
+    for (auto& e : v) {
+      long localDay = (long)floor(((double)e.ts + p[1] / 15.0 * 3600.0) / 86400.0);
+      (e.rise ? rises : sets)[localDay]++;
+    }
+    long d0 = (long)floor(((double)a + p[1] / 15.0 * 3600.0) / 86400.0) + 1;
+    for (long d = d0; d < d0 + 28; d++) {  // full local days inside the range
+      char msg[64];
+      snprintf(msg, sizeof(msg), "lon %.2f local day %ld", p[1], d);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(1, rises[d], msg);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(1, sets[d], msg);
+    }
+    for (size_t i = 1; i < v.size(); i++) {
+      TEST_ASSERT_TRUE(v[i].ts > v[i - 1].ts);
+      TEST_ASSERT_TRUE(v[i].rise != v[i - 1].rise);
+    }
+  }
+}
+
 void test_range_bounds() {
   // exactly one sunrise in a window around it; nothing in an empty range
   auto v = gen(28.54, -81.38, 1791890721UL - 600, 1791890721UL + 600);
@@ -113,6 +148,7 @@ int main() {
   RUN_TEST(test_orlando_day_event);
   RUN_TEST(test_polar_no_event);
   RUN_TEST(test_sequence_alternates_and_is_ordered);
+  RUN_TEST(test_date_line_and_utc_day_edges);
   RUN_TEST(test_range_bounds);
   RUN_TEST(test_json);
   return UNITY_END();

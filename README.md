@@ -147,7 +147,8 @@ so history, events and settings survive. To be safe, export the CSV (or
   sunrise is shaded on every chart (hover a band edge for the exact time), so
   day/night swings are easy to tell apart from the effect of your changes.
   Sunrise and sunset are computed on the board from the location, so they
-  appear for old data too, including history from before 2.0.
+  appear for old data too, including history from before 2.0. They aren't in
+  the Events card unless you tick *show sunrise/sunset* there.
 - **CSV export** of the full flash log (see below for the columns).
 - **Settings** (gear icon):
   - Device name: drives `<name>.local`, the OTA hostname, the setup AP name and

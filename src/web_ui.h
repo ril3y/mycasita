@@ -83,6 +83,9 @@ canvas{width:100%;height:150px;display:block;touch-action:pan-y;
 .evrow:first-child{border-top:0}
 .evrow .when{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .evrow .what{overflow-wrap:anywhere}
+.evrow.sun .what{color:var(--muted)}
+.sunsw{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer}
+.sunsw input{accent-color:var(--hum)}
 .lnk{background:none;border:0;color:var(--ink-2);font:inherit;font-size:12px;cursor:pointer;
   padding:0 2px;text-decoration:underline}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;
@@ -192,7 +195,8 @@ footer a{color:var(--ink-2)}
   </div>
 
   <div class="card">
-    <div class="chart-head"><h2>Events</h2><span id="evCount"></span></div>
+    <div class="chart-head"><h2>Events</h2><span id="evCount" style="flex:1"></span>
+      <label class="sunsw" id="sunSwL"><input type="checkbox" id="sunSw">show sunrise/sunset</label></div>
     <div class="evlist" id="evList"></div>
   </div>
 
@@ -674,26 +678,39 @@ function loadEvents(){
     renderEvents();drawAll();
   }).catch(function(){});
 }
+var SHOWSUN=false;
 function renderEvents(){
   var list=$('evList');list.textContent='';
   $('evCount').textContent=EVENTS.length?EVENTS.length+(EVENTS.length===1?' event':' events'):'';
-  if(!EVENTS.length){
+  $('sunSwL').style.display=SUN.length?'':'none';
+  var all=SHOWSUN?EVENTS.concat(SUN).sort(function(a,b){return a.ts-b.ts}):EVENTS;
+  if(!all.length){
     var n=document.createElement('div');n.className='note';
     n.textContent='No events yet. Use + Event, or right-click a chart (long-press on a phone) to mark a moment, e.g. "dehumidifier on, set to 50%".';
     list.appendChild(n);return;
   }
-  for(var i=EVENTS.length-1;i>=0;i--)(function(e){
+  for(var i=all.length-1;i>=0;i--)(function(e){
     var row=document.createElement('div');row.className='evrow';
     var w=document.createElement('span');w.className='when';w.textContent=fmtFull(e.ts);
     var t=document.createElement('span');t.className='what';t.textContent=e.text;
+    if(e.kind==='sunrise'||e.kind==='sunset'){  // computed, not editable
+      row.className='evrow sun';t.textContent=(e.kind==='sunrise'?'☀ ':'☾ ')+e.text;
+      row.appendChild(w);row.appendChild(t);list.appendChild(row);return;
+    }
     var ed=document.createElement('button');ed.className='lnk';ed.type='button';ed.textContent='edit';
     ed.onclick=function(){openEvent(e)};
     var del=document.createElement('button');del.className='lnk';del.type='button';del.textContent='delete';
     del.onclick=function(){deleteEvent(e)};
     row.appendChild(w);row.appendChild(t);row.appendChild(ed);row.appendChild(del);
     list.appendChild(row);
-  })(EVENTS[i]);
+  })(all[i]);
 }
+try{SHOWSUN=localStorage.getItem('showSun')==='1'}catch(e){}
+$('sunSw').checked=SHOWSUN;
+$('sunSw').addEventListener('change',function(){
+  SHOWSUN=this.checked;try{localStorage.setItem('showSun',SHOWSUN?'1':'0')}catch(e){}
+  renderEvents();
+});
 function toLocalInput(ts){
   var d=new Date(ts*1000);
   return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())+'T'+pad2(d.getHours())+':'+pad2(d.getMinutes());
