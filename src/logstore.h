@@ -70,7 +70,7 @@ uint32_t logScanFile(File& f, bool isV1, uint32_t since, uint32_t until, Fn& fn)
   uint32_t hits = 0;
   while (n) {
     size_t k = n < LOG_IO_BUF / rs ? n : LOG_IO_BUF / rs;
-    if (f.read(buf, k * rs) != k * rs) break;
+    if ((size_t)f.read(buf, k * rs) != k * rs) break;
     for (size_t i = 0; i < k; i++) {
       LogRec r;
       if (isV1) {
