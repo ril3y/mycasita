@@ -185,6 +185,35 @@ void test_migrate_crash_after_commit_does_not_duplicate() {
   TEST_ASSERT_FALSE(fs.exists(LOG_V1_PATH));
 }
 
+// Upgrade, downgrade to 1.x (which starts a new v1 log), upgrade again: the
+// v1 records written while downgraded must be kept, not taken for leftovers.
+void test_downgrade_then_upgrade_keeps_new_v1_data() {
+  for (long k = 0;; k++) {
+    MockFS fs;
+    auto v1a = syntheticV1(100);
+    seedV1(fs, v1a, 40);
+    boot(fs);
+    Recs want = expected(v1a);
+    for (int i = 0; i < 5; i++) {  // 2.0 logs a little
+      LogRec r = {v1a.back().ts + 300 * (i + 1), 300, 600, 250, 800};
+      logAppend(fs, r);
+      want.push_back(r);
+    }
+    auto v1b = syntheticV1(30, want.back().ts + 300);  // 1.x again
+    seedV1(fs, v1b, 0);
+    for (auto& r : v1b) want.push_back(logRecFromV1(r));
+    fs.powerLossAfter = fs.ops + k;
+    bool crashed = false;
+    try { boot(fs); } catch (PowerLoss&) { crashed = true; }
+    fs.powerLossAfter = -1;
+    assertSuperset(want, readAll(fs));
+    boot(fs);
+    assertSame(want, readAll(fs));
+    TEST_ASSERT_FALSE(fs.exists(LOG_V1_PATH));
+    if (!crashed) break;
+  }
+}
+
 // Real device dump, if provided.
 void test_migrate_real_device_data() {
   const char* path = getenv("MYCASITA_LOG_JSON");
@@ -345,6 +374,7 @@ int main() {
   RUN_TEST(test_migrate_power_loss_device_shape);
   RUN_TEST(test_migrate_deferred_when_full);
   RUN_TEST(test_migrate_crash_after_commit_does_not_duplicate);
+  RUN_TEST(test_downgrade_then_upgrade_keeps_new_v1_data);
   RUN_TEST(test_migrate_real_device_data);
   RUN_TEST(test_append_creates_header_and_rotates);
   RUN_TEST(test_append_full_fs_keeps_file_aligned);

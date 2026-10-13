@@ -186,9 +186,57 @@ bool logCopyRecords(FS& fs, const char* path, bool isV1, File& out, uint32_t& su
   return ok;
 }
 
+// Newest timestamp in the v2 files (0 if none).
+template <class FS>
+uint32_t logLastTs(FS& fs) {
+  const char* paths[2] = {LOG_PATH, LOG_OLD_PATH};
+  for (int p = 0; p < 2; p++) {
+    size_t n = logFileRecords(fs, paths[p], false);
+    if (!n) continue;
+    auto f = fs.open(paths[p], "r");
+    uint32_t ts = 0;
+    bool ok = f && f.seek(sizeof(LogHdr) + (n - 1) * sizeof(LogRec)) &&
+              f.read((uint8_t*)&ts, 4) == 4;
+    if (f) f.close();
+    if (ok) return ts;
+  }
+  return 0;
+}
+
+// Append v1 records newer than the v2 log to it. Idempotent: if interrupted,
+// the next run resumes after the last record that made it.
+template <class FS>
+bool logAppendNewerV1(FS& fs) {
+  uint32_t last = logLastTs(fs);
+  auto out = fs.open(LOG_PATH, "a");
+  if (!out) return false;
+  size_t before = out.size();
+  bool ok = true;
+  if (before == 0) {
+    LogHdr h = makeLogHdr();
+    ok = out.write((const uint8_t*)&h, sizeof(h)) == sizeof(h);
+    before = ok ? sizeof(h) : 0;
+  }
+  auto add = [&](const LogRec& r) {
+    if (ok && r.ts > last) ok = out.write((const uint8_t*)&r, sizeof(r)) == sizeof(r);
+  };
+  const char* paths[2] = {LOG_V1_OLD_PATH, LOG_V1_PATH};
+  for (int p = 0; p < 2 && ok; p++) {
+    auto f = fs.open(paths[p], "r");
+    if (!f) continue;
+    logScanFile(f, true, last + 1, 0, add);
+    f.close();
+  }
+  if (!ok) out.truncate(before);
+  out.close();
+  return ok;
+}
+
 // One-time migration of fw-1.3.0 v1 files into the v2 format. Crash-safe:
 //  1. if a v2 file already carries LOG_FLAG_V1_MIGRATED, the v1 data is in
-//     it (we crashed after the commit) -> just remove the v1 files;
+//     it (we crashed after the commit) -> remove the v1 files, after
+//     appending any v1 records newer than the v2 log (fw was downgraded to
+//     1.x and upgraded again: those are new data, not leftovers);
 //  2. otherwise write LOG_TMP = header(flag) + v1 old + v1 current + the
 //     records of the oldest existing v2 file (written if the FS was too full
 //     to migrate last boot), all in time order;
@@ -206,6 +254,7 @@ int32_t logMigrateV1(FS& fs, uint32_t fsFreeBytes) {
   LogHdr h;
   if ((logReadHdr(fs, LOG_OLD_PATH, h) && (h.flags & LOG_FLAG_V1_MIGRATED)) ||
       (logReadHdr(fs, LOG_PATH, h) && (h.flags & LOG_FLAG_V1_MIGRATED))) {
+    if (!logAppendNewerV1(fs)) return -LOG_ERR_WRITE;  // keep v1, still readable
     fs.remove(LOG_V1_OLD_PATH);
     fs.remove(LOG_V1_PATH);
     return 0;
