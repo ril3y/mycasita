@@ -10,6 +10,12 @@ over a JSON HTTP API (with an OpenAPI spec), and can optionally publish
 readings to an MQTT broker.
 
 No cloud account, no app, no external assets: everything runs on the board.
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-3h-events.png" width="380" alt="Dashboard, 3 h view: temperature, humidity and dew point tiles with outside values, charts with event markers and night shading, and the events list">
+  <img src="docs/screenshots/dashboard-3d-night-bands.png" width="380" alt="Dashboard, 3 day view: inside vs outside series, shaded nights, and the dew point verdict line">
+</p>
+<p align="center"><sub>Left: 3 h view, with event markers for the dehumidifier and the mini split. Right: 3 days, with nights shaded. Humidity peaks overnight while temperature stays flat.</sub></p>
 The only outside services are Open-Meteo's free, keyless weather API (fetched
 by the board, if you set a location) and its city search (called from your
 browser in Settings).
@@ -175,7 +181,11 @@ which is where musty smells and mold start.
 Open **Settings → Outdoor location**, type a city in *Search city*, press
 Search and pick a result: that fills latitude, longitude and the label; press
 **Save**. You can also type coordinates yourself (decimal degrees, west is
-negative, e.g. Tampa is `27.9506`, `-82.4572`). The board fetches current
+negative, e.g. Tampa is `27.9506`, `-82.4572`).
+
+<img src="docs/screenshots/settings-location.png" width="320" alt="Settings panel: display units, device name, and the outdoor location search with latitude, longitude and label">
+
+The board fetches current
 conditions from Open-Meteo every 15 minutes over plain HTTP (no API key) and
 logs them with every sample. Values older than 60 minutes are treated as
 missing. Clear both fields and save to turn it off.
