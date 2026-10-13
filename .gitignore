@@ -1,3 +1,4 @@
 .pio
 secrets.ini
 .DS_Store
+include/web_ui_gz.h

@@ -386,9 +386,11 @@ src/sun.h              sunrise/sunset (NOAA algorithm)
 src/logfmt.h           log record formats and JSON row formatting
 src/logstore.h         log files: append/rotate, range reads, repair, v1 migration
 src/events.h           event validation, JSON escaping and storage
-src/web_ui.h           the dashboard: one self-contained HTML page in PROGMEM
+src/web_ui.h           the dashboard: one self-contained HTML page (edit this)
 src/openapi.h          the OpenAPI spec served at /openapi.json
 src/wifitest.cpp       standalone WiFi connection diagnostic (wifitest env)
 test/                  native unit tests and the mock filesystem
 tools/mock_server.py   fake device for UI work in a desktop browser
+tools/gzip_ui.py       pre-build step: gzips web_ui.h into include/web_ui_gz.h (generated,
+                       gitignored); the board serves that copy, ~13 kB instead of ~42 kB
 ```

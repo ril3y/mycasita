@@ -16,7 +16,7 @@
 #include "logstore.h"
 #include "events.h"
 #include "sun.h"
-#include "web_ui.h"
+#include "web_ui_gz.h"  // generated from web_ui.h by tools/gzip_ui.py
 #include "openapi.h"
 
 // Sensor: DHT11/DHT22 on SENSOR_PIN (default), or the LOLIN SHT30 shield on
@@ -430,7 +430,9 @@ bool rangeArgs(uint32_t& since, uint32_t& until) {
 }
 
 void handleRoot() {
-  server.send_P(200, "text/html", INDEX_HTML);
+  // Every browser accepts gzip; a quarter of the bytes on a weak link.
+  server.sendHeader(F("Content-Encoding"), F("gzip"));
+  server.send_P(200, "text/html", (const char*)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
 }
 
 void putTenths(JsonDocument& doc, const char* key, float v) {
@@ -824,6 +826,9 @@ void setup() {
       });
 
   WiFi.mode(WIFI_STA);
+  // No modem sleep: the radio stays awake, so requests are answered at once
+  // instead of after the next DTIM beacon. Costs ~70 mA, fine on USB power.
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);
   Serial.println(F("[wifi] visible networks:"));
   int n = WiFi.scanNetworks(false, true);  // include hidden SSIDs
   for (int i = 0; i < n; i++)
